@@ -17,6 +17,7 @@ SRC_URI += " \
   file://+-bmc-gbmcbrusb.network \
   file://50-gbmc-br.rules.in \
   file://gbmc-br-ula.sh \
+  file://gbmc-br-ula-test.sh \
   file://gbmc-br-from-ra.sh \
   file://gbmc-br-withdrawn.sh \
   file://gbmc-br-hostname.sh \
@@ -36,6 +37,7 @@ SRC_URI += " \
   file://gbmc-br-dhcp-term.sh \
   file://gbmc-br-dhcp-term.service \
   file://gbmc-br-dhcp-lib.sh \
+  file://gbmc-br-dhcp-lib-test.sh \
   file://gbmc-br-lib.sh \
   file://gbmc-br-load-ip.service \
   file://gbmc-start-dhcp.sh \
@@ -167,6 +169,8 @@ ethernet_bridge_install() {
 do_compile() {
   SYSROOT="${STAGING_DIR_HOST}" bash ${UNPACKDIR}/gbmc-br-gw-src-test.sh || exit
   SYSROOT="${STAGING_DIR_HOST}" bash ${UNPACKDIR}/gbmc-br-dhcrelay-test.sh || exit
+  SYSROOT="${STAGING_DIR_HOST}" bash ${UNPACKDIR}/gbmc-br-ula-test.sh || exit
+  SYSROOT="${STAGING_DIR_HOST}" bash ${UNPACKDIR}/gbmc-br-dhcp-lib-test.sh || exit
 }
 
 do_install() {
@@ -176,14 +180,16 @@ do_install() {
   if [ ! -z "${GBMC_BR_MAC_ADDR}" ]; then
     eui64_list="${@macs_to_eui64(d.getVar('GBMC_BR_MAC_ADDR'))}"
     addr=""
+    rtr_deny=""
     for eui64 in $eui64_list
     do
-      addr="$addr[Address]\nAddress=${GBMC_ULA_PREFIX}:$eui64/64\nPreferredLifetime=0\n"
-      addr="$addr[Address]\nAddress=fe80::$eui64/64\nPreferredLifetime=0\n"
+      addr="$addr[Address]\nAddress=${GBMC_ULA_PREFIX}:$eui64/64\nPreferredLifetime=0\nDuplicateAddressDetection=none\n"
+      addr="$addr[Address]\nAddress=fe80::$eui64/64\nPreferredLifetime=0\nDuplicateAddressDetection=none\n"
+      rtr_deny="${rtr_deny}RouterDenyList=fe80::$eui64\n"
     done
-    sed -i "s,@ADDR@,$addr," ${UNPACKDIR}/-bmc-gbmcbr.network.in
+    sed -i -e "s,@ADDR@,$addr," -e "s,@RTR_DENY@,$rtr_deny," ${UNPACKDIR}/-bmc-gbmcbr.network.in
   else
-    sed -i '/@ADDR@/d' ${UNPACKDIR}/-bmc-gbmcbr.network.in
+    sed -i -e '/@ADDR@/d' -e '/@RTR_DENY@/d' ${UNPACKDIR}/-bmc-gbmcbr.network.in
   fi
 
   gbmcbr_vc_opt_v4="${@build_vendor_option(1, "prod", d.getVar("MACHINE"), d.getVar("GBMC_VERSION"))}"

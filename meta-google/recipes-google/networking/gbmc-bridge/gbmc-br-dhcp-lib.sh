@@ -40,6 +40,11 @@ gbmc_fetch_trip_id() {
   return 0
 }
 
+# Remember whether /run/initramfs/rwfs-purged was observed in this process so
+# callers after 53-clear-purge-rwfs.sh removes it still see a no-trip-ID purge
+# as done.
+GBMC_RWFS_PURGE_SEEN=""
+
 # Returns 0 if RWFS has been purged for the current netboot trip ID, 1 otherwise.
 gbmc_rwfs_purge_done() {
   gbmc_fetch_trip_id || true
@@ -50,10 +55,22 @@ gbmc_rwfs_purge_done() {
     if [ -r "/run/initramfs/rwfs-purged" ] && [ "$(< /run/initramfs/rwfs-purged)" = "$GBMC_TRIP_ID" ]; then
       return 0
     fi
+    # External workflows (MAAF QuickErase, MachineDecom) and older images
+    # place an empty do-rwfs-purge flag, so init leaves an empty
+    # rwfs-purged marker after wiping the RWFS. That purge counts for this
+    # trip: record the trip ID so 53-clear-purge-rwfs.sh persists it,
+    # instead of purging again and costing another powercycle.
+    if [ -e "/run/initramfs/rwfs-purged" ] && [ ! -s "/run/initramfs/rwfs-purged" ]; then
+      echo -n "$GBMC_TRIP_ID" >/run/initramfs/rwfs-purged && return 0
+    fi
     return 1
   fi
 
-  [ -e "/run/initramfs/rwfs-purged" ]
+  if [ -e "/run/initramfs/rwfs-purged" ]; then
+    GBMC_RWFS_PURGE_SEEN=1
+    return 0
+  fi
+  [ -n "${GBMC_RWFS_PURGE_SEEN-}" ]
 }
 
 gbmc_br_dhcp_lib_init=1

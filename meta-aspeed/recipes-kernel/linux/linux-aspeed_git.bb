@@ -1,6 +1,6 @@
 KBRANCH ?= "dev-6.18"
-LINUX_VERSION ?= "6.18.66"
+LINUX_VERSION ?= "6.18.67"
 
-SRCREV = "98ef795a5c6684ffe1a37ac1d4c95716a75f897f"
+SRCREV = "b6a494359f8e7466f38349b98b578025572a9eeb"
 
 require linux-aspeed.inc

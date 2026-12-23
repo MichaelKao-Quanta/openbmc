@@ -173,7 +173,8 @@ testResetCheckpointTriggersPendingRebootAfterFailure() {
   (
     source_reset_hooks 0 false
     update_netboot_status() { :; }
-    gbmc_br_dhcp_rwfs_sync_ro() { echo "sync" >>"$trace"; }
+    gbmc_br_dhcp_rwfs_sync_ro() { echo "remount-ro" >>"$trace"; }
+    sync() { echo "sync" >>"$trace"; }
     systemctl() { echo "systemctl:$*" >>"$trace"; }
     hook_upgrade() { echo "upgrade" >>"$trace"; gbmc_reboot_needed=1; }
     hook_fail() { echo "fail" >>"$trace"; return 1; }
@@ -194,7 +195,8 @@ testResetCheckpointTriggersPendingHardresetAfterFailure() {
     source_reset_hooks 1 false
     interface=gbmcbr
     update_netboot_status() { :; }
-    gbmc_br_dhcp_rwfs_sync_ro() { echo "sync" >>"$trace"; }
+    gbmc_br_dhcp_rwfs_sync_ro() { echo "remount-ro" >>"$trace"; }
+    sync() { echo "sync" >>"$trace"; }
     systemctl() { echo "systemctl:$*" >>"$trace"; }
     hook_upgrade() { echo "upgrade" >>"$trace"; gbmc_reboot_needed=1; }
     hook_fail() { echo "fail" >>"$trace"; return 1; }
@@ -215,7 +217,8 @@ testResetCheckpointFailedHardresetDoesNotFallThroughToReboot() {
     source_reset_hooks 0 false
     interface=gbmcbr
     update_netboot_status() { echo "status:$1:$3" >>"$trace"; }
-    gbmc_br_dhcp_rwfs_sync_ro() { echo "sync" >>"$trace"; }
+    gbmc_br_dhcp_rwfs_sync_ro() { echo "remount-ro" >>"$trace"; }
+    sync() { echo "sync" >>"$trace"; }
     systemctl() { echo "systemctl-fail" >>"$trace"; return 23; }
     reboot() { echo "reboot" >>"$trace"; }
     hook_set() { gbmc_psu_hardreset_needed=1; gbmc_reboot_needed=1; return 1; }
@@ -233,7 +236,8 @@ testResetCheckpointFailedHardresetDoesNotFallThroughToReboot() {
     source_reset_hooks 0 true
     interface=gbmcbr
     update_netboot_status() { echo "status:$1:$3" >>"$trace"; }
-    gbmc_br_dhcp_rwfs_sync_ro() { echo "sync" >>"$trace"; }
+    gbmc_br_dhcp_rwfs_sync_ro() { echo "remount-ro" >>"$trace"; }
+    sync() { echo "sync" >>"$trace"; }
     update-dhcp-status() { echo "dhcp-status-fail" >>"$trace"; return 24; }
     hook_set() { gbmc_psu_hardreset_needed=1; gbmc_reboot_needed=1; }
     hooks=(hook_set gbmc_psu_hardreset_hook gbmc_reboot_hook)
@@ -253,7 +257,8 @@ testResetCheckpointTriggersCoordinatedPowercycleWithHookRc() {
     source_reset_hooks 1 true
     interface=gbmcbr
     update_netboot_status() { :; }
-    gbmc_br_dhcp_rwfs_sync_ro() { echo "sync" >>"$trace"; }
+    gbmc_br_dhcp_rwfs_sync_ro() { echo "remount-ro" >>"$trace"; }
+    sync() { echo "sync" >>"$trace"; }
     update-dhcp-status() { echo "dhcp-status:$1:$2" >>"$trace"; }
     hook_upgrade() { echo "upgrade" >>"$trace"; gbmc_reboot_needed=1; }
     hook_fail() { echo "fail" >>"$trace"; return 9; }
@@ -419,6 +424,50 @@ EOF
   last_status="$(< "$status_file")"
   [[ "$last_status" == *'Failed to persist primary IP'* ]] || fail
   expect_numeq "$(grep -c '"State":"netboot","Code":"FAIL"' "$log")" 1
+
+  # 5. Transient hostname succeeds before hooks, but persistent hostname write
+  #    failure after hooks fails netboot instead of reporting DONE.
+  cat >"$share/gbmc-br-dhcp/10-stub-ip.sh" <<'EOF'
+gbmc_br_set_ip() { return 0; }
+gbmc_net_unmask_and_write() { return 0; }
+EOF
+  : >"$log"
+  rc=0
+  (
+    interface=gbmcbr
+    ipv4='' ipv6='fdb5:0481:10ce::1' hostname='' fqdn='bmc.example.com' bootfile_url='http://test'
+    hostnamectl() {
+      if [[ "${1-}" == "--transient" ]]; then return 0; fi
+      return 1
+    }
+    systemd-cat() { cat >>"$log"; }
+    update-dhcp-status() { printf '%s:%s\n' "$1" "$2" >"$status_file"; }
+    # shellcheck source=/dev/null
+    source "$TEST_DIR/gbmc-br-dhcp.sh" bound
+  ) || rc=$?
+  expect_numeq "$rc" 1
+  last_status="$(< "$status_file")"
+  [[ "$last_status" == *'Failed to persist hostname bmc.example.com'* ]] || fail
+  grep -q '"State":"dhcp_name","Code":"SUCCESS"' "$log" || fail
+  expect_numeq "$(grep -c '"State":"netboot","Code":"FAIL"' "$log")" 1
+
+  # 6. Transient hostname failure does not emit false dhcp_name SUCCESS.
+  : >"$log"
+  rc=0
+  (
+    interface=gbmcbr
+    ipv4='' ipv6='fdb5:0481:10ce::1' hostname='' fqdn='bmc.example.com' bootfile_url='http://test'
+    hostnamectl() { return 1; }
+    hostname() { return 1; }
+    systemd-cat() { cat >>"$log"; }
+    update-dhcp-status() { printf '%s:%s\n' "$1" "$2" >"$status_file"; }
+    # shellcheck source=/dev/null
+    source "$TEST_DIR/gbmc-br-dhcp.sh" bound
+  ) || rc=$?
+  rm -f "$share/gbmc-br-dhcp/10-stub-ip.sh"
+  expect_numeq "$rc" 1
+  if grep -q '"State":"dhcp_name","Code":"SUCCESS"' "$log"; then fail; fi
+  grep -q '"State":"dhcp_name","Code":"ONGOING"' "$log" || fail
 }
 
 testResetCheckpointsContinueWhenAllSucceed() {
